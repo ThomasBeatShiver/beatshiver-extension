@@ -27,7 +27,8 @@ const EMBEDS = SITES.embedMatches();
 const SOURCE_PAGES = SITES.pageMatches();   // measure-on-source sites: their own top frames
 
 const COMMON_FILES = ['shim.js', 'sites.js', 'embed_main.js', 'embed_relay.js', 'page_relay.js',
-                      'background.js', 'debug.html', 'debug.js', 'debug.css'];
+                      'source_bar.js', 'background.js', 'about.html', 'about.js',
+                      'debug.html', 'debug.js', 'debug.css'];
 const CHROME_ONLY = ['offscreen.html', 'offscreen.js', 'pcm_worklet.js'];
 
 function baseManifest() {
@@ -54,8 +55,9 @@ function baseManifest() {
       ...(SOURCE_PAGES.length ? [
         { matches: SOURCE_PAGES, js: ['sites.js', 'embed_main.js'], run_at: 'document_start',
           all_frames: false, world: 'MAIN' },
-        { matches: SOURCE_PAGES, js: ['shim.js', 'embed_relay.js'], run_at: 'document_start',
-          all_frames: false },
+        // source_bar.js draws nothing unless the background names this tab as a session's target.
+        { matches: SOURCE_PAGES, js: ['shim.js', 'embed_relay.js', 'source_bar.js'],
+          run_at: 'document_start', all_frames: false },
       ] : []),
     ],
   };

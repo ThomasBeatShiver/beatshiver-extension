@@ -6,7 +6,7 @@
 //   const ext = await detectExtension();           // null when not installed
 //   const off = onClock(msg => ...);               // every clock report from every embed frame
 //   const cap = await startCapture({ mode: 'stream' });  // { stream, stop } -- or throws
-//   const src = openSource({ site: 'youtube', url, onClock, onPcm, onState });  // { id, close }
+//   const src = openSource({ site: 'youtube', url, onClock, onPcm, onState });  // { id, close, say }
 //
 // Capture throws an Error whose `name` says what to do next:
 //   ExtensionCaptureUnsupported -- Firefox/Safari: use getDisplayMedia (today's path)
@@ -90,7 +90,13 @@ export function openSource({ site, url, onState = null, onClock: onSrcClock = nu
     }
   });
   post({ type: 'source-open', id, site, url, channels, chunkFrames });
-  return { id, close: () => { post({ type: 'source-close', id }); } };
+  return {
+    id,
+    close: () => { post({ type: 'source-close', id }); },
+    // A line on the source tab's bar (at most 160 characters), and/or `hold`: the session is not
+    // ended at the video's end; the page ends it with close(). Needs `capabilities.sourceSay`.
+    say: (text, { hold = false } = {}) => { post({ type: 'source-say', id, text: String(text || ''), hold }); },
+  };
 }
 
 /** Seconds into the content right now, extrapolated from one clock message. */

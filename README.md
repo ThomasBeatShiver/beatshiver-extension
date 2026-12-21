@@ -60,8 +60,9 @@ node build.mjs           # dist/chrome and dist/firefox
 ```
 
 - **Chrome / Edge / Brave.** Go to `chrome://extensions`, turn on Developer mode, choose *Load
-  unpacked*, then pick `dist/chrome`. Click the toolbar icon on any non-beatshiver tab to open
-  the debug page. Branded Chrome 137+ ignores `--load-extension` on the command line, but
+  unpacked*, then pick `dist/chrome`. Clicking the toolbar icon on any non-beatshiver tab opens
+  a plain about page (`about.html`); the debug page is reached only by its URL, below. Branded
+  Chrome 137+ ignores `--load-extension` on the command line, but
   *Load unpacked* still works.
 - **Firefox (128+).** Go to `about:debugging#/runtime/this-firefox`, choose *Load Temporary
   Add-on*, then pick `dist/firefox/manifest.json`. Or run `npx web-ext run --source-dir
@@ -69,7 +70,8 @@ node build.mjs           # dist/chrome and dist/firefox
   *about:addons → Permissions*; if the clock is silent, grant them there. This is unverified:
   no Firefox was installed on the build machine.
 - **Debug page.** `chrome-extension://<id>/debug.html` or `moz-extension://<id>/debug.html`.
-  `?embeds=<url>,<url>` replaces the sample embeds.
+  `?embeds=<url>,<url>` replaces the sample embed. By default it frames one PeerTube embed and no
+  adult site; paste one into its box to check that site by hand.
 
 ## Safari (not built)
 

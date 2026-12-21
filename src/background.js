@@ -197,6 +197,39 @@ async function stopCapture(tabId, id, reason) {
 }
 
 // ---- measure on the source --------------------------------------------------------------------
+
+// **The bar on the source tab (source_bar.js), worded as the Android app's source view.** It says
+// whose page is measuring, and what to do now. The beatshiver page writes to it with
+// `source-say` -- a stretch to play again, where to drag back to -- and its words come back after
+// an ad, in place of the bar's own. These are the extension's own words, like the app's native
+// strings: the site's en.json does not reach this tab.
+const BAR = {
+  start: 'Play it through once to measure it for Beatshiver',
+  gesture: 'Click the Beatshiver icon in the browser toolbar to allow measuring this tab',
+  ad: 'An ad is playing; measuring picks up after it',
+  on: 'Measuring; keep it playing to the end',
+  ended: 'Measured — play it on Beatshiver',
+  navigated: 'That is a different page; nothing more is measured. Go back to Beatshiver to start again.',
+  stopped: 'Measuring stopped; nothing more is measured. Go back to Beatshiver to start again.',
+};
+/** The longest line the page may put on the bar (as the app: three lines of it fit). */
+const MAX_SAID = 160;
+// A target whose session is over keeps its bar and its Back button: target -> consumer tab.
+const finished = new Map();
+
+function setBar(src, text, done = false) {
+  src.bar = { site: src.siteName || 'beatshiver.com', text, done };
+  persistSources();
+  ext.tabs.sendMessage(src.targetTabId, { type: 'source-bar', bar: src.bar }, { frameId: 0 })
+    .catch(() => {});
+}
+
+/** Whether the session's capture is running (not waiting for the toolbar click). */
+function capturing(src) {
+  const cur = captures.get(src.targetTabId);
+  return !!(cur && cur.sourceId === src.id);
+}
+
 function tellSource(src, state, extra) {
   return notifyTab(src.consumerTabId,
                    Object.assign({ type: 'source', id: src.id, state }, extra || {}));
@@ -211,6 +244,9 @@ async function endSource(src, state, reason, { notify = true } = {}) {
   setBadge(src.targetTabId, false);
   const cur = captures.get(src.targetTabId);
   if (cur && cur.sourceId === src.id) await stopCapture(src.targetTabId, cur.id, reason || state);
+  // The tab stays open (unless it is the one closing): say what happened, and keep Back working.
+  finished.set(src.targetTabId, src.consumerTabId);
+  setBar(src, state === 'ended' ? BAR.ended : state === 'navigated' ? BAR.navigated : BAR.stopped, true);
   if (notify) tellSource(src, state, reason ? { reason } : null);
 }
 
@@ -241,6 +277,10 @@ async function sourceOpen(msg, sender) {
     const src = {
       id, site: site.id, url: msg.url, ref, targetTabId: tab.id, consumerTabId: consumer.id,
       live: false, ended: false,
+      // Which beatshiver.com this measures for (qa.beatshiver.com is a different page), for the bar.
+      siteName: hostOf(consumer.url) || 'beatshiver.com',
+      // The page's last words on the bar, whether it said `hold`, and the clock's last ad state.
+      said: null, held: false, lastAd: null, bar: null,
       capture: {
         channels: msg.channels === 2 ? 2 : 1,
         chunkFrames: Math.max(256, Math.min(16384, (msg.chunkFrames | 0) || 2048)),
@@ -248,7 +288,8 @@ async function sourceOpen(msg, sender) {
       },
     };
     sources.set(id, src);
-    persistSources();
+    finished.delete(tab.id);
+    setBar(src, BAR.start);
     // Its relay may already have been told nobody wants it (a clock before this line).
     ext.tabs.sendMessage(tab.id, { type: 'source-wake' }, { frameId: 0 }).catch(() => {});
     return { type: 'source', id, state: 'opened' };
@@ -272,10 +313,13 @@ async function startSourceCapture(src) {
     return;
   }
   if (res.state === 'started') {
+    setBar(src, src.lastAd ? BAR.ad : src.said || BAR.on);
     tellSource(src, 'capturing', { sampleRate: res.sampleRate, channels: res.channels });
   } else if (res.state === 'pending-gesture') {
+    setBar(src, BAR.gesture);
     tellSource(src, 'needs-gesture', { reason: res.error });
   } else {
+    setBar(src, 'Measuring could not start: ' + (res.error || res.state));
     tellSource(src, 'error', { reason: res.error || res.state });
   }
 }
@@ -300,6 +344,16 @@ function sourceClock(src, msg, sender) {
     frame: { source: src.site, id: src.id, ref, url: sender.url },
     data,
   });
+  // An ad starting or ending changes the bar -- once capture runs; before that it asks for the click.
+  const ad = !!data.adPlaying;
+  if (data.media && ad !== src.lastAd) {
+    src.lastAd = ad;
+    if (capturing(src)) setBar(src, ad ? BAR.ad : src.said || BAR.on);
+  }
+  // **`hold`: the page decides when this ends** (as the app's `held`). A page that may still ask
+  // for a stretch of the track again finds out at the video's end, so the session, its capture
+  // and its clock go on until the page sends `source-close`.
+  if (src.held) return;
   if (data.event === 'ended' && !data.adPlaying && data.media && data.media.ended) {
     src.ended = true;
     persistSources();
@@ -357,9 +411,47 @@ ext.runtime.onMessage.addListener((msg, sender) => {
       return Promise.resolve({ clock: true, capture: HAS_CAPTURE ? ['stream', 'pcm'] : [],
                                browser: BROWSER,
                                captureFallback: HAS_CAPTURE ? null : 'getDisplayMedia',
-                               sources: SOURCE_IDS });
+                               sources: SOURCE_IDS,
+                               // The page may write on the source tab's bar, and `hold` it open.
+                               sourceSay: SOURCE_IDS.length > 0 });
     case 'source-open':
       return ready.then(() => sourceOpen(msg, sender));
+    case 'source-say':
+      // From the beatshiver page that opened the session: a line for the bar, and/or `hold`.
+      return ready.then(() => {
+        const src = sources.get(msg.id);
+        if (!src || !sender.tab || src.consumerTabId !== sender.tab.id || src.ended) {
+          return { type: 'source-said', id: msg.id, said: false };
+        }
+        const text = String(msg.text || '').trim().slice(0, MAX_SAID);
+        if (msg.hold === true) { src.held = true; persistSources(); }
+        if (text) {
+          src.said = text;
+          setBar(src, src.lastAd && capturing(src) ? BAR.ad : text);
+        }
+        return { type: 'source-said', id: src.id, said: true };
+      });
+    case 'source-bar-hello':
+      // The bar script on a source-site page, as it loads: is this tab measuring, and what does it say?
+      if (tabId == null) return;
+      return ready.then(() => {
+        const src = sourceByTarget(tabId);
+        return { bar: src && src.bar ? src.bar : null };
+      });
+    case 'source-back':
+      // The bar's Back button: the session ends here (as the app's), and the listener goes back.
+      if (tabId == null) return;
+      return ready.then(async () => {
+        const src = sourceByTarget(tabId);
+        const to = src ? src.consumerTabId : finished.get(tabId);
+        if (src) await endSource(src, 'closed', 'back');
+        finished.delete(tabId);
+        if (to != null) {
+          await focusTab(to);
+          ext.tabs.remove(tabId).catch(() => {});
+        }
+        return { ok: to != null };
+      });
     case 'source-close':
       return ready.then(async () => {
         const src = sources.get(msg.id);
@@ -415,6 +507,7 @@ ext.runtime.onMessage.addListener((msg, sender) => {
 });
 
 function originOf(u) { try { return new URL(u).origin; } catch (e) { return null; } }
+function hostOf(u) { try { return new URL(u).host || null; } catch (e) { return null; } }
 
 // ---- the toolbar click: the user gesture Chrome's tab capture needs ---------------------------
 if (ext.action && ext.action.onClicked) {
@@ -449,7 +542,9 @@ if (ext.action && ext.action.onClicked) {
       notifyTab(tab.id, { type: 'capture', id: null, state: 'granted' });
       return;
     }
-    ext.tabs.create({ url: ext.runtime.getURL('debug.html') });
+    // Nothing for the extension on this tab: a plain page saying what it is for and where to
+    // start. Not the debug page, which frames other sites' video embeds (21 December 2026).
+    ext.tabs.create({ url: ext.runtime.getURL('about.html') });
   });
 }
 
@@ -463,6 +558,7 @@ ext.tabs.onRemoved.addListener(async tabId => {
     }
   }
   pending.delete(tabId);
+  finished.delete(tabId);
   if (captures.has(tabId)) stopCapture(tabId, null, 'tab-closed');
   if (listeners.delete(tabId)) persist();
 });

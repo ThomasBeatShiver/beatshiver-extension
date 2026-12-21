@@ -75,8 +75,9 @@ window.__closeSource = id => T.src[id].close();
 T.raw = [];
 window.addEventListener('message', ev => {
   if (ev.source === window && ev.data && ev.data.source === 'beatshiver-extension'
-      && (ev.data.type === 'clock' || ev.data.type === 'source')) {
-    T.raw.push({ type: ev.data.type, frame: ev.data.frame, state: ev.data.state, id: ev.data.id });
+      && (ev.data.type === 'clock' || ev.data.type === 'source' || ev.data.type === 'source-said')) {
+    T.raw.push({ type: ev.data.type, frame: ev.data.frame, state: ev.data.state, id: ev.data.id,
+                 said: ev.data.said });
   }
 });
 window.__capError = async (mode) => {
