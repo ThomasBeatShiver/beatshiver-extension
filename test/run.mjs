@@ -497,6 +497,8 @@ async function source(L) {
   const ownLeak = await page.evaluate(() => window.__t.raw.filter(m => m.type === 'clock').length);
   record(G, 'a youtube tab not opened by source-open reports nowhere', ownLeak === 0,
          `clocks=${ownLeak}`);
+  const ownBar = await own.evaluate(() => !!document.querySelector('beatshiver-source-bar'));
+  record(G, 'a youtube tab not opened by source-open gets no bar', !ownBar, `bar=${ownBar}`);
   await own.close();
 
   // Open, clock relayed cross-tab with the contract's frame.
@@ -531,6 +533,41 @@ async function source(L) {
   record(G, 'without the toolbar click: needs-gesture, badge on the youtube tab (not the page)',
          states1[0] === 'opened' && states1.includes('needs-gesture') && b1 === '!' && bPage === '',
          `states=${states1.join(',')} badge yt=${JSON.stringify(b1)} page=${JSON.stringify(bPage)}`);
+  {
+    const bar = (await swState(L)).sources[id].bar;
+    const drawn = await yt.evaluate(() => !!document.querySelector('beatshiver-source-bar'));
+    record(G, 'bar on the source tab: measuring for beatshiver.com, asks for the toolbar click',
+           drawn && !!bar && bar.site === 'beatshiver.com' && /toolbar/.test(bar.text) && !bar.done,
+           `drawn=${drawn} bar=${JSON.stringify(bar)}`);
+    // The page writes on the bar, and holds the session open.
+    const said = await page.evaluate(async i => {
+      window.postMessage({ source: 'beatshiver-page', v: 1, type: 'source-say', id: i,
+                           text: 'Missing 0:10-0:20: drag back to 0:08', hold: true }, location.origin);
+      for (let k = 0; k < 40; k++) {
+        await new Promise(r => setTimeout(r, 50));
+        const m = window.__t.raw.find(x => x.type === 'source-said' && x.id === i);
+        if (m) return m;
+      }
+      return null;
+    }, id);
+    const s3 = (await swState(L)).sources[id];
+    await sleep(200);
+    await yt.screenshot({ path: path.join(OUT, 'source-bar.png') }).catch(() => {});
+    record(G, 'source-say: the page\'s line on the bar, hold kept on the session',
+           !!said && said.said === true && s3.bar.text === 'Missing 0:10-0:20: drag back to 0:08' && s3.held === true,
+           `said=${JSON.stringify(said)} bar=${JSON.stringify(s3.bar)} held=${s3.held}`);
+    const other = await page.evaluate(async () => {
+      window.postMessage({ source: 'beatshiver-page', v: 1, type: 'source-say', id: 'nobody', text: 'x' }, location.origin);
+      for (let k = 0; k < 40; k++) {
+        await new Promise(r => setTimeout(r, 50));
+        const m = window.__t.raw.find(x => x.type === 'source-said' && x.id === 'nobody');
+        if (m) return m;
+      }
+      return null;
+    });
+    record(G, 'source-say for a session that is not open says nothing', !!other && other.said === false,
+           JSON.stringify(other));
+  }
 
   // Ad: the player's ad class holds the clock; nothing on the page is touched.
   await yt.evaluate(() => window.__fx.ad(true));
@@ -617,6 +654,9 @@ async function sourceCapture(L) {
   const ownPcm = await page.evaluate(() => window.__t.pcm.chunks);
   record(G, 'source pcm is not mixed into the page\'s own capture listeners', ownPcm === 0,
          `own chunks=${ownPcm}`);
+  const barOn = (await swState(L)).sources[id];
+  record(G, 'capturing: the bar says to keep it playing', !!barOn && /keep it playing/.test(barOn.bar.text),
+         JSON.stringify(barOn && barOn.bar));
   const end = await until(async () => (await S(page, id)).states.find(m => m.state === 'ended'), 12000, 300);
   await sleep(600);
   const st = await swState(L);
@@ -628,6 +668,44 @@ async function sourceCapture(L) {
          !!end && c1 === c2 && pageTabId != null && active.includes(pageTabId) && !st.sources[id],
          `ended=${JSON.stringify(end)} chunks ${c1}->${c2} active=${JSON.stringify(active)} page=${pageTabId}`);
   await yt.close().catch(() => {});
+
+  // **hold**: the page keeps the session past the video's end (it may ask for a stretch again),
+  // and ends it itself with source-close.
+  {
+    const { id: hid, tab: hyt } = await openSource(L, page, YT_FIX + `&dur=4&amp=${AMP}`);
+    await until(async () => (await S(page, hid)).states.find(m => m.state === 'capturing'), 8000);
+    await page.evaluate(i => window.postMessage({ source: 'beatshiver-page', v: 1, type: 'source-say',
+                                                  id: i, text: '', hold: true }, location.origin), hid);
+    await sleep(6500);   // past the 4 s video's end
+    const hs = await S(page, hid);
+    const sess = (await swState(L)).sources[hid];
+    const k1 = hs.pcm.chunks;
+    record(G, 'hold: no ended at the video\'s end; session and capture go on',
+           !hs.states.some(m => m.state === 'ended') && !!sess && sess.held === true && k1 > 0,
+           `states=${hs.states.map(m => m.state).join(',')} held=${sess && sess.held} chunks=${k1}`);
+    const gone = new Promise(r => hyt.once('close', () => r(true)));
+    await page.evaluate(i => window.__closeSource(i), hid);
+    const closed = await Promise.race([gone, sleep(3000).then(() => false)]);
+    record(G, 'hold: source-close from the page ends it and removes the tab',
+           closed && !(await swState(L)).sources[hid], `tabClosed=${closed}`);
+  }
+
+  // The bar's Back button: the session closes (reason back), the tab goes, the page is in front.
+  {
+    const { id: bid, tab: byt } = await openSource(L, page, YT_FIX + `&dur=30&amp=${AMP}`);
+    await until(async () => (await S(page, bid)).states.find(m => m.state === 'capturing'), 8000);
+    await sleep(500);
+    const gone = new Promise(r => byt.once('close', () => r(true)));
+    const vp = byt.viewportSize() || await byt.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    // The button is the bar's last item, at the bottom right (the bar is in a closed shadow root).
+    await byt.mouse.click(vp.width - 70, vp.height - 18);
+    const cl = await until(async () => (await S(page, bid)).states.find(m => m.state === 'closed'), 4000);
+    const closed = await Promise.race([gone, sleep(3000).then(() => false)]);
+    const active = (await swState(L)).tabs.filter(t => t.active).map(t => t.id);
+    record(G, 'Back to Beatshiver on the bar: closed (back), tab removed, page in front',
+           !!cl && cl.reason === 'back' && closed && active.includes(pageTabId),
+           `${JSON.stringify(cl)} tabClosed=${closed} active=${JSON.stringify(active)}`);
+  }
   await page.close();
 }
 

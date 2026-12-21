@@ -90,6 +90,15 @@
                           reason: String(err && err.message || err) }));
         break;
       }
+      case 'source-say': {
+        // A line for the source tab's bar, and/or `hold` (the page ends the session itself).
+        // Answered as `source-said {id, said}`; nothing else depends on it.
+        const req = { type: 'source-say', id: String(m.id || ''),
+                      text: typeof m.text === 'string' ? m.text.slice(0, 1000) : '',
+                      hold: m.hold === true };
+        ext.runtime.sendMessage(req).then(res => { if (res) toPage(res); }, () => {});
+        break;
+      }
     }
   });
 

@@ -40,7 +40,8 @@ There are two signals. Use either one; the second also returns capabilities.
        capture: ['stream', 'pcm'],      // [] on Firefox and Safari
        browser: 'chrome' | 'firefox' | 'safari',
        captureFallback: null,           // 'getDisplayMedia' where capture is []
-       sources: ['youtube']             // same as the top-level `sources` below
+       sources: ['youtube'],            // same as the top-level `sources` below
+       sourceSay: true                  // `source-say` is understood (false where sources is [])
      },
      sources: ['youtube'] }             // sites the page may `source-open`; [] without capture
    ```
@@ -223,6 +224,15 @@ tab capture there is nothing to measure with.
   url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
   channels: 1, chunkFrames: 2048, sampleRate: 0 }   // optional, as for capture-start
 { source: 'beatshiver-page', v: 1, type: 'source-close', id: 'src-abc' }
+// A line on the source tab's bar (at most 160 characters; '' leaves it), and/or `hold`
+// (the session is not ended at the video's end: the page ends it with source-close).
+// As the app's `beatshiverShell.source.say({id, text, hold})`. Send `hold` once `opened` has
+// arrived: before that there is no session to hold.
+{ source: 'beatshiver-page', v: 1, type: 'source-say', id: 'src-abc', text: 'Missing 0:12 to 0:25. …',
+  hold: true }
+
+// extension -> page: the answer to source-say (false: no such session, or it has ended)
+{ source: 'beatshiver-extension', v: 1, type: 'source-said', id: 'src-abc', said: true }
 
 // extension -> page: the session's state
 { source: 'beatshiver-extension', v: 1, type: 'source', id: 'src-abc', state, reason? }
@@ -248,9 +258,9 @@ origin never takes it for an embed's clock. Route on `frame.source` + `frame.id`
 | `opened` | the source tab is open (`reused: true` when the same `id` asked again: its tab is shown) | show "Measuring on YouTube — keep that tab playing" |
 | `needs-gesture` | Chrome refused the capture: the user has not clicked the Beatshiver icon **on the source tab**. That tab's icon has the red `!` | tell the user to click the icon on the YouTube tab; `capturing` follows |
 | `capturing` | its audio is coming as `pcm` (`sampleRate`, `channels`) | feed the capture lane |
-| `ended` | the content `ended` (not an ad); capture stopped 0.5 s later, the beatshiver tab is focused again | finish the take |
+| `ended` | the content `ended` (not an ad); capture stopped 0.5 s later, the beatshiver tab is focused again. **Not sent after `hold`**: the page decides, and ends it with `source-close` | finish the take |
 | `navigated` | `reason: 'ref-changed'` (another item in the same tab) or `'left-item'` (off `itemPath`); capture stopped | abort the take |
-| `closed` | `reason: 'tab-closed'` (the source tab), `'requested'` (the page's `source-close`; the extension closes the tab it opened), `'toolbar'` (the user clicked the icon again while capturing) | abort / done |
+| `closed` | `reason: 'tab-closed'` (the source tab), `'requested'` (the page's `source-close`; the extension closes the tab it opened), `'toolbar'` (the user clicked the icon again while capturing), `'back'` (the bar's *Back to Beatshiver*: the tab is closed and the beatshiver tab is in front) | abort / done |
 | `error` | `reason`: refused `source-open` (not a beatshiver page, unknown or non-source site, url not one of the site's item pages, no tab capture), or the capture failed | treat as refused |
 
 `ended`, `navigated`, `closed` and `error` end the session; send a new `source-open` (a new
@@ -278,6 +288,15 @@ origin never takes it for an embed's clock. Route on `frame.source` + `frame.id`
   to go quiet.
 - **Closing.** Either tab closing ends the session. A reload of the beatshiver tab ends it too
   (the source tab is left open).
+- **The bar.** A tab opened by `source-open` shows a bar at the bottom of the window, as the
+  Android app's source view does: *Measuring for beatshiver.com* (the host of the page that asked,
+  so `qa.beatshiver.com` says so), a line saying what to do now, and *Back to Beatshiver*. The
+  line is the extension's own until the page says one: play it through; click the icon to allow
+  it (while `needs-gesture`); an ad is playing; keep it playing. After an ad the page's last line
+  comes back, not the bar's own. At the end it says measured, stopped, or that the tab is on
+  another page, and keeps the Back button. It lives in a closed shadow root (`source_bar.js`), so
+  the site's styles and scripts cannot reach it; nothing of the site's page is changed. A YouTube
+  tab the user opened themselves gets no bar.
 
 ## Firefox and Safari
 
