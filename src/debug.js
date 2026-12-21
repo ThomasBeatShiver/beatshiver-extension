@@ -2,11 +2,12 @@
 // It plays the part page_relay.js + beatshiver.com would, but listens on the runtime directly.
 'use strict';
 
-// Ordinary public embeds, found 2026-11-12 from each site's front page / API. If one goes away,
-// paste another into the box.
+// One ordinary public embed, from a general video site (PeerTube), found 2026-11-12. **No adult
+// site is loaded by default** (21 December 2026): this page is in the extension, and a page of it
+// that opens with porn embeds is not something anybody should land on. An adult site's embed can
+// still be pasted into the box by whoever is checking that site; the test harness checks them
+// against its own fixtures.
 const SAMPLE_EMBEDS = [
-  'https://www.xvideos.com/embedframe/olktlpmf47d',
-  'https://www.pornhub.com/embed/6ae6214b360b4',
   'https://framatube.org/videos/embed/9c9de5e8-0a1e-484a-b099-e80766180a6d',
 ];
 

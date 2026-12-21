@@ -542,7 +542,9 @@ if (ext.action && ext.action.onClicked) {
       notifyTab(tab.id, { type: 'capture', id: null, state: 'granted' });
       return;
     }
-    ext.tabs.create({ url: ext.runtime.getURL('debug.html') });
+    // Nothing for the extension on this tab: a plain page saying what it is for and where to
+    // start. Not the debug page, which frames other sites' video embeds (21 December 2026).
+    ext.tabs.create({ url: ext.runtime.getURL('about.html') });
   });
 }
 

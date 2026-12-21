@@ -27,7 +27,8 @@ const EMBEDS = SITES.embedMatches();
 const SOURCE_PAGES = SITES.pageMatches();   // measure-on-source sites: their own top frames
 
 const COMMON_FILES = ['shim.js', 'sites.js', 'embed_main.js', 'embed_relay.js', 'page_relay.js',
-                      'source_bar.js', 'background.js', 'debug.html', 'debug.js', 'debug.css'];
+                      'source_bar.js', 'background.js', 'about.html', 'about.js',
+                      'debug.html', 'debug.js', 'debug.css'];
 const CHROME_ONLY = ['offscreen.html', 'offscreen.js', 'pcm_worklet.js'];
 
 function baseManifest() {

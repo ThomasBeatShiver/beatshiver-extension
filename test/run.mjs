@@ -348,6 +348,36 @@ async function debugPage(L) {
   await page.close();
 }
 
+/**
+ * The toolbar icon on a tab with nothing to do opens about.html: plain, nothing framed, nothing
+ * fetched from another site. (A click itself cannot be made from here; the handler's target is
+ * read from the built background script instead.) The debug page frames no adult site by default.
+ */
+async function about(L) {
+  const G = 'about';
+  const page = await L.ctx.newPage();
+  const offsite = [];
+  page.on('request', r => { if (!r.url().startsWith(`chrome-extension://${L.id}/`)) offsite.push(r.url()); });
+  await page.goto(`chrome-extension://${L.id}/about.html`);
+  await page.waitForFunction(() => document.getElementById('status').textContent.length > 0, null, { timeout: 5000 }).catch(() => {});
+  const s = await page.evaluate(() => ({ frames: document.querySelectorAll('iframe, video, embed, object').length,
+    status: document.getElementById('status').textContent, version: document.getElementById('version').textContent,
+    link: document.querySelector('a.go') && document.querySelector('a.go').href }));
+  record(G, 'about page: nothing framed, nothing fetched off the extension, a link to beatshiver.com',
+         s.frames === 0 && offsite.length === 0 && s.link === 'https://beatshiver.com/' && /YouTube/.test(s.status)
+         && /^Version /.test(s.version), JSON.stringify({ ...s, offsite }));
+  await page.screenshot({ path: path.join(OUT, 'about-page.png') });
+  await page.close();
+  const bg = fs.readFileSync(path.join(ROOT, 'dist', 'chrome', 'background.js'), 'utf8');
+  const click = bg.slice(bg.indexOf('action.onClicked'));
+  record(G, 'the toolbar click on an idle tab opens about.html, never the debug page',
+         /getURL\('about\.html'\)/.test(click) && !/getURL\('debug\.html'\)/.test(click));
+  const dbg = fs.readFileSync(path.join(ROOT, 'dist', 'chrome', 'debug.js'), 'utf8');
+  const samples = (dbg.match(/const SAMPLE_EMBEDS = \[([\s\S]*?)\]/) || [])[1] || '';
+  record(G, 'the debug page frames no adult site by default', !!samples && !/xvideos|pornhub/i.test(samples),
+         samples.trim());
+}
+
 async function gesture(L) {
   const G = 'gesture';
   // Without the toolbar click Chrome refuses tab capture; the request must park, not fail.
@@ -769,6 +799,7 @@ try {
   if (want('real')) await realEmbeds(L);
   if (want('debug')) await debugPage(L);
   if (want('gesture')) await gesture(L);
+  if (want('about')) await about(L);
 } catch (e) { record('harness', 'uncaught', false, e.stack); }
 if (want('source-real')) {
   try { await sourceReal(L); } catch (e) { record('source-real', 'uncaught', false, e.stack); }
